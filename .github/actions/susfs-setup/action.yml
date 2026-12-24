@@ -107,4 +107,9 @@ runs:
           git cherry-pick b93780e2327539f1f1a869f1c2c46667fa6d24aa
           [ "$(grep -c 'entry->type_value == type_value' kernel_patches/fs/susfs.c)" = "2" ] || \
             { echo "SuSFS type_value fix is missing" >&2; exit 1; }
+          # Upstream fix, merged after r23: isolated processes must not be
+          # allowed to see paths that SuSFS hides from other apps.
+          git cherry-pick a5baf90df53511ea60629f079e328fa05e1f2a38
+          [ "$(grep -A1 'if (uid >= 90000)' kernel_patches/fs/susfs.c | tail -1 | tr -d '[:space:]')" = "returnfalse;" ] || \
+            { echo "SuSFS isolated process fix is missing" >&2; exit 1; }
         fi

@@ -186,6 +186,26 @@ runs:
           fi
         done
 
+    - name: Fix the credential leak in KernelSU-Next's execve hook
+      # Port of SuSFS daa24303, which only patches plain KernelSU. is_init()
+      # just reads the SID, so the reference from get_current_cred() was never
+      # needed or dropped. KernelSU-Next's dev-susfs branch has the same line.
+      if: inputs.flavor == 'next'
+      shell: bash
+      working-directory: ${{ github.workspace }}/kernel
+      run: |
+        set -euo pipefail
+        F=common/drivers/kernelsu/feature/sucompat.c
+        [ -f "$F" ] || F=drivers/kernelsu/feature/sucompat.c
+        OLD='    if (current->pid != 1 && is_init(get_current_cred())) {'
+        NEW='    if (current->pid != 1 && is_init(current_cred())) {'
+        [ "$(grep -cxF "$OLD" "$F")" = 1 ] || { echo "ERROR: expected line not found once in $F" >&2; exit 1; }
+        cp "$F" /tmp/sucompat.before
+        sed -i 's/is_init(get_current_cred())/is_init(current_cred())/' "$F"
+        [ "$(grep -cxF "$NEW" "$F")" = 1 ] || { echo "ERROR: port did not apply" >&2; exit 1; }
+        ! grep -q 'get_current_cred' "$F" || { echo "ERROR: get_current_cred still present" >&2; exit 1; }
+        diff -u /tmp/sucompat.before "$F" || true
+
     - name: Disable multi-manager for BakaSU
       if: inputs.flavor == 'bakasu'
       shell: bash
