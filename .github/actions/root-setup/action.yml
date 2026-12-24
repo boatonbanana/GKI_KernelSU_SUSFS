@@ -206,6 +206,28 @@ runs:
         ! grep -q 'get_current_cred' "$F" || { echo "ERROR: get_current_cred still present" >&2; exit 1; }
         diff -u /tmp/sucompat.before "$F" || true
 
+    - name: Even out attr/current timing (C3 move 1)
+      # C3 move 1 only: in selinux_hide.c my_setprocattr, drop the
+      # security_context_to_sid_live() fast path and route every attr/current
+      # context through the single backup+live dual parse, so a hidden
+      # ksu/ksu_file type and an invalid type cost the same (Duck 1220
+      # setprocattr timing side-channel). The \n-prefix rewrite (move 2) is
+      # intentionally left out. ksu/ksu_file still returns EINVAL, and
+      # security_context_to_sid_live stays used by the inode_setxattr path.
+      if: inputs.flavor == 'next'
+      shell: bash
+      working-directory: ${{ github.workspace }}/kernel
+      run: |
+        set -euo pipefail
+        F=common/drivers/kernelsu/feature/selinux_hide.c
+        [ -f "$F" ] || F=drivers/kernelsu/feature/selinux_hide.c
+        [ -f "$F" ] || { echo "ERROR: selinux_hide.c not found" >&2; exit 1; }
+        cp "$F" /tmp/selinux_hide.before
+        python3 "${{ github.workspace }}/.github/scripts/c3_move1.py" "$F"
+        grep -q 'rc = security_context_to_sid_live(value, size, &newsid);' "$F" \
+          || { echo "ERROR: inode_setxattr live-parse call vanished" >&2; exit 1; }
+        diff -u /tmp/selinux_hide.before "$F" || true
+
     - name: Disable multi-manager for BakaSU
       if: inputs.flavor == 'bakasu'
       shell: bash
