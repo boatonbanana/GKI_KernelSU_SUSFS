@@ -9,10 +9,19 @@ runs:
       with:
         command: |
           set -o pipefail
-          curl -fsSL --retry 5 --retry-delay 5 --retry-all-errors --connect-timeout 30 https://raw.githubusercontent.com/vc-teahouse/Baseband-guard/main/setup.sh | bash
+          curl -fsSL --retry 5 --retry-delay 5 --retry-all-errors --connect-timeout 30 https://raw.githubusercontent.com/vc-teahouse/Baseband-guard/028ff7fd509e2104596da7cc1ef8e6ce2a0c9082/setup.sh | bash
         attempts: 5
         delay: 5
         workdir: ${{ github.workspace }}/kernel
+
+    - name: Pin Baseband Guard to the r23 commit
+      shell: bash
+      working-directory: ${{ github.workspace }}/kernel/Baseband-guard
+      run: |
+        set -euo pipefail
+        PIN=028ff7fd509e2104596da7cc1ef8e6ce2a0c9082
+        git checkout --quiet --detach "$PIN"
+        [ "$(git rev-parse HEAD)" = "$PIN" ] || { echo "BBG pin mismatch" >&2; exit 1; }
     
     - name: Apply 6.18 compatibility shim
       # Upstream BBG calls blkdev_get_no_open() without declaring it; the

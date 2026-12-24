@@ -216,6 +216,21 @@ runs:
     #   run: |
     #     python "${{ github.workspace }}/.github/actions/download-kernel/fast_parallel_download.py"
 
+    - name: Pin kernel/common to the r23 commit
+      if: inputs.version == 'android14-6.1' && inputs.os_patch_level == '2026-06'
+      shell: bash
+      working-directory: ${{ github.workspace }}/kernel/common
+      run: |
+        set -euo pipefail
+        PIN=b50bd869c463655682c4dc821543aa59dc545b1c
+        for i in 1 2 3 4 5; do
+          git fetch --depth=1 https://android.googlesource.com/kernel/common "$PIN" && break
+          [ "$i" -lt 5 ] || exit 1
+          sleep 10
+        done
+        git checkout --quiet --detach "$PIN"
+        [ "$(git rev-parse HEAD)" = "$PIN" ] || { echo "kernel/common pin mismatch" >&2; exit 1; }
+
     - name: Capture Kernel Common Commit Metadata
       shell: bash
       working-directory: ${{ github.workspace }}/kernel

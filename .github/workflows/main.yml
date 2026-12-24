@@ -326,12 +326,14 @@ jobs:
 
           # NoMount (pinned in verified mode, else dev tip)
           # NoMount always tracks the dev tip - never pinned, in either mode.
-          emit nomount_commit "$(resolve_sha https://github.com/maxsteeel/nomount.git refs/heads/dev)"
+          # r23 pin
+          emit nomount_commit "e4f201e348aec4189b270a80d2344aebd0da7d2b"
 
           # USB-Arsenal has no pin: the build clones its default branch, so the
           # tip resolved here is what the notes report. Only used for the notes,
           # never fed back into the build.
-          emit usba_commit "$(resolve_sha https://github.com/ravindu644/USB-Arsenal.git refs/heads/main)"
+          # r23 pin (keep in step with .github/actions/usb-arsenal)
+          emit usba_commit "533a7f47746f14e1fdece6c5fe3058921eaf787a"
 
           # KernelSU-Next manager - always built from the official repo's dev branch.
           # pershoot's fork is used only for the kernel SUSFS integration (root_commit below),
@@ -380,7 +382,7 @@ jobs:
           KOWSU_COMMIT="$(resolve_sha https://github.com/KOWX712/KernelSU.git refs/heads/master)"
           emit kowsu_commit "$KOWSU_COMMIT"
           if [ "$SCHED_SUSFS" = "true" ]; then
-            NEXT_COMMIT="$(resolve_sha https://github.com/pershoot/KernelSU-Next.git refs/heads/dev-susfs)"
+            NEXT_COMMIT="4776e7cd67663a532ca49ec9523cc6e9739d6cf2" # r23 pin
           else
             NEXT_COMMIT="$(resolve_sha https://github.com/KernelSU-Next/KernelSU-Next.git refs/heads/dev)"
           fi
@@ -506,9 +508,9 @@ jobs:
           done
 
           # Tracked build helpers (resolved automatically, before the run)
-          emit kernel_patches_commit "$(resolve_sha https://github.com/WildKernels/kernel_patches.git refs/heads/main)"
-          emit anykernel3_commit   "$(resolve_sha https://github.com/WildKernels/AnyKernel3.git refs/heads/gki-2.0)"
-          emit droidspaces_commit  "$(resolve_sha https://github.com/ravindu644/Droidspaces-OSS.git refs/heads/main)"
+          emit kernel_patches_commit "2adda91f59f29a446276b98d3d58affd424c6356" # r23 pin
+          emit anykernel3_commit   "e1e9dce98430c5c6f231f7094a8c7f4ecaf50948" # r23 pin
+          emit droidspaces_commit  "cdadb9eb5d0f86aacffff60776333e6f6b73a30a" # r23 pin
 
           echo "Resolved:"
           env | grep -E '^(nomount_commit|kernelsu_commit|kernelsu_branch|root_commit|susfs_commit_|kernel_patches_commit|anykernel3_commit|droidspaces_commit)' | sort || true

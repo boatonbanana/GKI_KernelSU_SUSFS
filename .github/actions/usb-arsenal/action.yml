@@ -39,7 +39,12 @@ runs:
       shell: bash
       run: |
         set -euo pipefail
+        # r23 pin
+        PIN=533a7f47746f14e1fdece6c5fe3058921eaf787a
+        git -C "${{ github.workspace }}/USB-Arsenal" fetch --depth=1 origin "$PIN"
+        git -C "${{ github.workspace }}/USB-Arsenal" checkout --quiet --detach "$PIN"
         C=$(git -C "${{ github.workspace }}/USB-Arsenal" rev-parse HEAD)
+        [ "$C" = "$PIN" ] || { echo "USB-Arsenal pin mismatch" >&2; exit 1; }
         echo "commit=$C" >> "$GITHUB_OUTPUT"
         echo "USB-Arsenal: source commit $C"
 
