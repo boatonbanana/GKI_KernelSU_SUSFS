@@ -1,59 +1,66 @@
 diff --git a/kernel/feature/selinux_hide.c b/kernel/feature/selinux_hide.c
-index 2abd64c..b3477a0 100644
+index 2abd64c..512ef04 100644
 --- a/kernel/feature/selinux_hide.c
 +++ b/kernel/feature/selinux_hide.c
-@@ -48,6 +48,7 @@
+@@ -48,6 +48,8 @@
  #include "hook/lsm_hook.h"
  
  static DEFINE_MUTEX(selinux_hide_mutex);
 +static struct selinux_policy __rcu *selinux_hide_boot_policy;
++static bool selinux_hide_backup_closed;
  bool ksu_selinux_hide_enabled __read_mostly = false;
  bool ksu_selinux_hide_running __read_mostly = false;
  static bool ksu_selinux_hide_keep_backup __read_mostly = false;
-@@ -1044,18 +1045,58 @@ void __exit ksu_selinux_hide_exit()
+@@ -1044,19 +1046,62 @@ void __exit ksu_selinux_hide_exit()
      mutex_unlock(&selinux_state.status_lock);
  }
  
+-void ksu_selinux_hide_drop_backup_if_unused()
 +bool ksu_selinux_hide_publish_backup(struct selinux_policy *backup)
-+{
+ {
 +    bool published = false;
 +
-+    mutex_lock(&selinux_hide_mutex);
-+    if (!backup_sepolicy) {
-+        backup_sepolicy = backup;
-+        rcu_assign_pointer(selinux_hide_boot_policy, backup);
-+        published = true;
-+    }
-+    mutex_unlock(&selinux_hide_mutex);
-+
-+    return published;
-+}
-+
- void ksu_selinux_hide_drop_backup_if_unused()
- {
-+    struct selinux_policy *backup = NULL;
-+
      mutex_lock(&selinux_hide_mutex);
-     if (!ksu_selinux_hide_keep_backup && backup_sepolicy) {
+-    if (!ksu_selinux_hide_keep_backup && backup_sepolicy) {
 -        pr_info("selinux_hide is not enabled - drop backup_sepolicy\n");
 -        sidtab_destroy(backup_sepolicy->sidtab);
 -        kfree(backup_sepolicy->sidtab);
 -        ksu_destroy_sepolicy(backup_sepolicy);
-+        backup = backup_sepolicy;
-         backup_sepolicy = NULL;
-+        rcu_assign_pointer(selinux_hide_boot_policy, NULL);
+-        backup_sepolicy = NULL;
++    if (!backup_sepolicy && !selinux_hide_backup_closed) {
++        backup_sepolicy = backup;
++        rcu_assign_pointer(selinux_hide_boot_policy, backup);
++        published = true;
      }
      mutex_unlock(&selinux_hide_mutex);
 +
-+    if (backup) {
-+        pr_info("selinux_hide is not enabled - drop backup_sepolicy\n");
-+        synchronize_rcu();
-+        sidtab_destroy(backup->sidtab);
-+        kfree(backup->sidtab);
-+        ksu_destroy_sepolicy(backup);
-+    }
++    return published;
 +}
 +
++void ksu_selinux_hide_drop_backup_if_unused()
++{
++    struct selinux_policy *backup;
++
++    mutex_lock(&selinux_hide_mutex);
++    if (ksu_selinux_hide_keep_backup)
++        goto out_unlock;
++
++    selinux_hide_backup_closed = true;
++    backup = backup_sepolicy;
++    if (!backup)
++        goto out_unlock;
++
++    pr_info("selinux_hide is not enabled - drop backup_sepolicy\n");
++    backup_sepolicy = NULL;
++    smp_store_release(&selinux_hide_boot_policy, NULL);
++    synchronize_rcu();
++    sidtab_destroy(backup->sidtab);
++    kfree(backup->sidtab);
++    ksu_destroy_sepolicy(backup);
++out_unlock:
++    mutex_unlock(&selinux_hide_mutex);
+ }
+ 
 +#ifdef CONFIG_KSU_SUSFS
 +bool ksu_selinux_type_absent_from_boot_policy(struct selinux_policy *live,
 +                                             const char *type)
@@ -68,11 +75,12 @@ index 2abd64c..b3477a0 100644
 +        return false;
 +
 +    return !symtab_search(&boot->policydb.p_types, type);
- }
++}
 +#endif
- 
++
  /*
   * Caveat:  Mutates scontext.
+  */
 diff --git a/kernel/feature/selinux_hide.h b/kernel/feature/selinux_hide.h
 index 65a1061..a7965a2 100644
 --- a/kernel/feature/selinux_hide.h
