@@ -1,5 +1,5 @@
 diff --git a/kernel/feature/selinux_hide.c b/kernel/feature/selinux_hide.c
-index 2abd64c..512ef04 100644
+index 2abd64c..07a0673 100644
 --- a/kernel/feature/selinux_hide.c
 +++ b/kernel/feature/selinux_hide.c
 @@ -48,6 +48,8 @@
@@ -11,14 +11,15 @@ index 2abd64c..512ef04 100644
  bool ksu_selinux_hide_enabled __read_mostly = false;
  bool ksu_selinux_hide_running __read_mostly = false;
  static bool ksu_selinux_hide_keep_backup __read_mostly = false;
-@@ -1044,19 +1046,62 @@ void __exit ksu_selinux_hide_exit()
+@@ -1044,19 +1046,86 @@ void __exit ksu_selinux_hide_exit()
      mutex_unlock(&selinux_state.status_lock);
  }
  
 -void ksu_selinux_hide_drop_backup_if_unused()
-+bool ksu_selinux_hide_publish_backup(struct selinux_policy *backup)
++void ksu_selinux_hide_prepare_backup(struct selinux_policy *live)
  {
-+    bool published = false;
++    struct selinux_policy *backup;
++    int ret;
 +
      mutex_lock(&selinux_hide_mutex);
 -    if (!ksu_selinux_hide_keep_backup && backup_sepolicy) {
@@ -27,16 +28,39 @@ index 2abd64c..512ef04 100644
 -        kfree(backup_sepolicy->sidtab);
 -        ksu_destroy_sepolicy(backup_sepolicy);
 -        backup_sepolicy = NULL;
-+    if (!backup_sepolicy && !selinux_hide_backup_closed) {
-+        backup_sepolicy = backup;
-+        rcu_assign_pointer(selinux_hide_boot_policy, backup);
-+        published = true;
++    if (backup_sepolicy || selinux_hide_backup_closed)
++        goto out_unlock;
++
++    backup = ksu_dup_sepolicy(live);
++    if (IS_ERR(backup)) {
++        pr_err("failed to create backup sepolicy: %ld\n", PTR_ERR(backup));
++        goto out_unlock;
++    }
++
++    backup->sidtab = kzalloc(sizeof(*backup->sidtab), GFP_KERNEL);
++    if (!backup->sidtab) {
++        pr_err("failed to alloc backup sidtab\n");
++        goto out_destroy_unpublished;
      }
++
++    ret = policydb_load_isids(&backup->policydb, backup->sidtab);
++    if (ret) {
++        pr_err("failed to load isids for backup sepolicy: %d!\n", ret);
++        kfree(backup->sidtab);
++        goto out_destroy_unpublished;
++    }
++
++    backup_sepolicy = backup;
++    rcu_assign_pointer(selinux_hide_boot_policy, backup);
++    pr_info("backup sepolicy success! latest_granting=%d\n", backup->latest_granting);
++    goto out_unlock;
++
++out_destroy_unpublished:
++    ksu_destroy_sepolicy(backup);
++out_unlock:
      mutex_unlock(&selinux_hide_mutex);
-+
-+    return published;
-+}
-+
+ }
+ 
 +void ksu_selinux_hide_drop_backup_if_unused()
 +{
 +    struct selinux_policy *backup;
@@ -59,8 +83,8 @@ index 2abd64c..512ef04 100644
 +    ksu_destroy_sepolicy(backup);
 +out_unlock:
 +    mutex_unlock(&selinux_hide_mutex);
- }
- 
++}
++
 +#ifdef CONFIG_KSU_SUSFS
 +bool ksu_selinux_type_absent_from_boot_policy(struct selinux_policy *live,
 +                                             const char *type)
@@ -82,7 +106,7 @@ index 2abd64c..512ef04 100644
   * Caveat:  Mutates scontext.
   */
 diff --git a/kernel/feature/selinux_hide.h b/kernel/feature/selinux_hide.h
-index 65a1061..a7965a2 100644
+index 65a1061..2925a30 100644
 --- a/kernel/feature/selinux_hide.h
 +++ b/kernel/feature/selinux_hide.h
 @@ -10,6 +10,14 @@ void ksu_selinux_hide_drop_backup_if_unused();
@@ -90,7 +114,7 @@ index 65a1061..a7965a2 100644
  void ksu_selinux_hide_handle_post_fs_data();
  
 +struct selinux_policy;
-+bool ksu_selinux_hide_publish_backup(struct selinux_policy *backup);
++void ksu_selinux_hide_prepare_backup(struct selinux_policy *live);
 +
 +#ifdef CONFIG_KSU_SUSFS
 +bool ksu_selinux_type_absent_from_boot_policy(struct selinux_policy *live,
@@ -101,7 +125,7 @@ index 65a1061..a7965a2 100644
  extern bool ksu_selinux_hide_enabled;
  extern void initialize_fake_status(void);
 diff --git a/kernel/selinux/rules.c b/kernel/selinux/rules.c
-index e772668..f4df636 100644
+index e772668..ee8e92e 100644
 --- a/kernel/selinux/rules.c
 +++ b/kernel/selinux/rules.c
 @@ -11,6 +11,7 @@
@@ -112,49 +136,7 @@ index e772668..f4df636 100644
  #include "ss/services.h"
  #include "linux/lsm_audit.h" // IWYU pragma: keep
  #include "xfrm.h"
-@@ -42,6 +43,41 @@ static void reset_avc_cache(u32 seqno)
-     selinux_xfrm_notify_policyload();
- }
- 
-+static void prepare_backup_sepolicy(struct selinux_policy *live)
-+{
-+    struct selinux_policy *backup;
-+    int ret;
-+
-+    backup = ksu_dup_sepolicy(live);
-+    if (IS_ERR(backup)) {
-+        pr_err("failed to create backup sepolicy: %ld\n", PTR_ERR(backup));
-+        return;
-+    }
-+
-+    backup->sidtab = kzalloc(sizeof(*backup->sidtab), GFP_KERNEL);
-+    if (!backup->sidtab) {
-+        pr_err("failed to alloc backup sidtab\n");
-+        goto out_destroy_policy;
-+    }
-+
-+    ret = policydb_load_isids(&backup->policydb, backup->sidtab);
-+    if (ret) {
-+        pr_err("failed to load isids for backup sepolicy: %d!\n", ret);
-+        goto out_free_sidtab;
-+    }
-+
-+    if (ksu_selinux_hide_publish_backup(backup)) {
-+        pr_info("backup sepolicy success! latest_granting=%d\n", live->latest_granting);
-+        return;
-+    }
-+
-+    sidtab_destroy(backup->sidtab);
-+out_free_sidtab:
-+    kfree(backup->sidtab);
-+out_destroy_policy:
-+    ksu_destroy_sepolicy(backup);
-+}
-+
- void apply_kernelsu_rules()
- {
-     struct selinux_policy *pol, *old_pol;
-@@ -60,28 +96,7 @@ void apply_kernelsu_rules()
+@@ -60,28 +61,7 @@ void apply_kernelsu_rules()
          return;
      }
  
@@ -180,7 +162,7 @@ index e772668..f4df636 100644
 -            }
 -        }
 -    }
-+    prepare_backup_sepolicy(old_pol);
++    ksu_selinux_hide_prepare_backup(old_pol);
      pol = ksu_dup_sepolicy(old_pol);
      if (IS_ERR(pol)) {
          pr_err("failed to dup selinux_policy: %ld\n", PTR_ERR(pol));
